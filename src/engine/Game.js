@@ -571,6 +571,8 @@ export class Game {
   }
 
   _bindEvents() {
+    window.addEventListener('pointerdown', () => this.audio.init(), { once: true });
+
     window.addEventListener('resize', () => {
       const w = window.innerWidth;
       const h = window.innerHeight;

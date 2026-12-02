@@ -1,4 +1,44 @@
-// Procedural Web Audio Horror Engine with Convolution Reverb, Formant Filtering & Analog Saturation
+// Sample-Driven Web Audio Horror Engine (CC0 Studio Foley + 3D Spatial Panning + Hall Convolution Reverb)
+
+const AUDIO_FILES = {
+  ambFan: './assets/audio/amb_fan.ogg',
+  ambRoom: './assets/audio/amb_room.ogg',
+  ambDrone: './assets/audio/amb_drone.ogg',
+  doorClose: './assets/audio/door_close.ogg',
+  doorOpen: './assets/audio/door_open.ogg',
+  hydraulic: './assets/audio/hydraulic.ogg',
+  switchOn: './assets/audio/switch_on.ogg',
+  switchOff: './assets/audio/switch_off.ogg',
+  btnClick: './assets/audio/btn_click.wav',
+  btnError: './assets/audio/btn_error.ogg',
+  camStatic: './assets/audio/cam_static.wav',
+  stepHeavy1: './assets/audio/step_heavy_1.ogg',
+  stepHeavy2: './assets/audio/step_heavy_2.ogg',
+  stepMetal1: './assets/audio/step_metal_1.ogg',
+  servo1: './assets/audio/servo_1.ogg',
+  servo2: './assets/audio/servo_2.ogg',
+  foxyKnock1: './assets/audio/foxy_knock_1.ogg',
+  foxyKnock2: './assets/audio/foxy_knock_2.ogg',
+  kitchen1: './assets/audio/kitchen_1.ogg',
+  kitchen2: './assets/audio/kitchen_2.ogg',
+  freddyLaugh: './assets/audio/freddy_laugh.ogg',
+  creak1: './assets/audio/creak_1.ogg',
+  creak2: './assets/audio/creak_2.ogg',
+  whisper: './assets/audio/whisper.ogg',
+  windowSting: './assets/audio/window_sting.ogg',
+  spotAlert: './assets/audio/spot_alert.ogg',
+  screamMonster: './assets/audio/scream_monster.ogg',
+  screamOgre: './assets/audio/scream_ogre.ogg',
+  screamGiant: './assets/audio/scream_giant.ogg',
+  screamImpact: './assets/audio/scream_impact.ogg',
+  leverPull: './assets/audio/lever_pull.ogg',
+  tapeClick: './assets/audio/tape_click.ogg',
+  pianoC4: './assets/audio/piano_c4.ogg',
+  clockTick: './assets/audio/clock_tick.ogg',
+  phoneRing: './assets/audio/phone_ring.wav',
+  powerDown: './assets/audio/power_down.wav',
+  powerUp: './assets/audio/power_up.wav',
+};
 
 export class AudioEngine {
   constructor() {
@@ -7,18 +47,19 @@ export class AudioEngine {
     this.compressor = null;
     this.reverb = null;
     this.reverbReturn = null;
-    this.distortion = null;
+    this.distortionCurve = null;
     this.noiseBuffer = null;
+    this.buffers = {};
+    this.loadingStarted = false;
+    this.loopsStarted = false;
     this.muted = false;
     this.initialized = false;
 
     this.fanGain = null;
-    this.buzzGain = null;
+    this.roomGain = null;
     this.droneGain = null;
     this.lightBuzzGain = null;
-    this.breathGain = null;
     this.heartbeatTimer = 0;
-    this.phoneCadenceTimer = null;
   }
 
   init() {
@@ -33,19 +74,19 @@ export class AudioEngine {
     this.ctx = ctx;
 
     this.compressor = ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -12;
-    this.compressor.knee.value = 16;
-    this.compressor.ratio.value = 8;
+    this.compressor.threshold.value = -11;
+    this.compressor.knee.value = 14;
+    this.compressor.ratio.value = 6;
     this.compressor.attack.value = 0.002;
-    this.compressor.release.value = 0.18;
+    this.compressor.release.value = 0.2;
 
     this.master = ctx.createGain();
-    this.master.gain.value = 0.82;
+    this.master.gain.value = this.muted ? 0 : 0.88;
     this.compressor.connect(this.master);
     this.master.connect(ctx.destination);
 
-    // 1. Pink/White Noise Buffer (3s)
-    const len = ctx.sampleRate * 3;
+    // Pink-filtered natural noise buffer (for subtle air/static texture)
+    const len = ctx.sampleRate * 2;
     this.noiseBuffer = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = this.noiseBuffer.getChannelData(0);
     let b0 = 0, b1 = 0, b2 = 0, b3 = 0;
@@ -58,157 +99,250 @@ export class AudioEngine {
       data[i] = (b0 + b1 + b2 + b3 + w * 0.5362) * 0.14;
     }
 
-    // 2. Dark Tiled Pizzeria Hall Convolution Reverb (2.2s IR)
-    const irLen = Math.floor(ctx.sampleRate * 2.2);
+    // Dark tiled hallway impulse response (2.1s)
+    const irLen = Math.floor(ctx.sampleRate * 2.1);
     const irBuf = ctx.createBuffer(2, irLen, ctx.sampleRate);
     for (let ch = 0; ch < 2; ch++) {
       const chData = irBuf.getChannelData(ch);
       let lp = 0;
       for (let i = 0; i < irLen; i++) {
         const t = i / irLen;
-        const env = Math.pow(1 - t, 2.7);
+        const env = Math.pow(1 - t, 2.8);
         const raw = (Math.random() * 2 - 1) * env;
-        lp = lp * 0.65 + raw * 0.35; // Dark hall air damping
-        chData[i] = lp * (i < 400 ? 0.25 : 1.0);
+        lp = lp * 0.68 + raw * 0.32;
+        chData[i] = lp * (i < 350 ? 0.22 : 1.0);
       }
     }
     this.reverb = ctx.createConvolver();
     this.reverb.buffer = irBuf;
     this.reverbReturn = ctx.createGain();
-    this.reverbReturn.gain.value = 0.55;
+    this.reverbReturn.gain.value = 0.48;
     this.reverb.connect(this.reverbReturn);
     this.reverbReturn.connect(this.compressor);
 
-    // 3. WaveShaper Analog Saturation Curve
     const curve = new Float32Array(1024);
     for (let i = 0; i < 1024; i++) {
       const x = (i * 2) / 1024 - 1;
-      curve[i] = Math.tanh(x * 7.5);
+      curve[i] = Math.tanh(x * 5.2);
     }
     this.distortionCurve = curve;
 
     this._setupAmbientLoops();
     this.initialized = true;
+    this._preloadAllSamples();
+  }
+
+  async _preloadAllSamples() {
+    if (this.loadingStarted || !this.ctx) return;
+    this.loadingStarted = true;
+    const entries = Object.entries(AUDIO_FILES);
+    await Promise.all(entries.map(async ([key, url]) => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return;
+        const arr = await res.arrayBuffer();
+        const decoded = await this.ctx.decodeAudioData(arr);
+        this.buffers[key] = decoded;
+      } catch (_) {
+        // Ignore single sample decode failures silently
+      }
+    }));
+    this._startSampleLoops();
+  }
+
+  _startSampleLoops() {
+    if (this.loopsStarted || !this.ctx) return;
+    if (!this.buffers.ambFan && !this.buffers.ambRoom) return;
+    this.loopsStarted = true;
+    const ctx = this.ctx;
+
+    if (this.buffers.ambFan) {
+      const fanSrc = ctx.createBufferSource();
+      fanSrc.buffer = this.buffers.ambFan;
+      fanSrc.loop = true;
+      const fanLp = ctx.createBiquadFilter();
+      fanLp.type = 'lowpass';
+      fanLp.frequency.value = 1600;
+      fanSrc.connect(fanLp);
+      fanLp.connect(this.fanGain);
+      fanSrc.start();
+    }
+
+    if (this.buffers.ambRoom) {
+      const roomSrc = ctx.createBufferSource();
+      roomSrc.buffer = this.buffers.ambRoom;
+      roomSrc.loop = true;
+      const roomLp = ctx.createBiquadFilter();
+      roomLp.type = 'lowpass';
+      roomLp.frequency.value = 950;
+      roomSrc.connect(roomLp);
+      roomLp.connect(this.roomGain);
+      roomSrc.start();
+    }
+
+    if (this.buffers.ambDrone) {
+      const droneSrc = ctx.createBufferSource();
+      droneSrc.buffer = this.buffers.ambDrone;
+      droneSrc.loop = true;
+      droneSrc.connect(this.droneGain);
+      droneSrc.start();
+    }
   }
 
   setMuted(muted) {
     this.muted = muted;
     if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(muted ? 0 : 0.82, this.ctx.currentTime, 0.04);
+      this.master.gain.setTargetAtTime(muted ? 0 : 0.88, this.ctx.currentTime, 0.04);
     }
   }
 
   _setupAmbientLoops() {
     const ctx = this.ctx;
 
-    // Office desk fan (motor + blade air chop)
-    const fanNoise = ctx.createBufferSource();
-    fanNoise.buffer = this.noiseBuffer;
-    fanNoise.loop = true;
-    const fanFilter = ctx.createBiquadFilter();
-    fanFilter.type = 'bandpass';
-    fanFilter.frequency.value = 175;
-    fanFilter.Q.value = 1.4;
-    const fanMotor = ctx.createOscillator();
-    fanMotor.type = 'triangle';
-    fanMotor.frequency.value = 54;
-    const motorGain = ctx.createGain();
-    motorGain.gain.value = 0.16;
     this.fanGain = ctx.createGain();
     this.fanGain.gain.value = 0;
-    fanNoise.connect(fanFilter);
-    fanFilter.connect(this.fanGain);
-    fanMotor.connect(motorGain);
-    motorGain.connect(this.fanGain);
     this.fanGain.connect(this.compressor);
-    fanNoise.start();
-    fanMotor.start();
 
-    // 60Hz fluorescent hum + harmonic buzz
-    const buzzOsc = ctx.createOscillator();
-    buzzOsc.type = 'sawtooth';
-    buzzOsc.frequency.value = 60;
-    const buzzOsc2 = ctx.createOscillator();
-    buzzOsc2.type = 'sawtooth';
-    buzzOsc2.frequency.value = 120.4;
-    const buzzFilter = ctx.createBiquadFilter();
-    buzzFilter.type = 'lowpass';
-    buzzFilter.frequency.value = 260;
-    this.buzzGain = ctx.createGain();
-    this.buzzGain.gain.value = 0;
-    buzzOsc.connect(buzzFilter);
-    buzzOsc2.connect(buzzFilter);
-    buzzFilter.connect(this.buzzGain);
-    this.buzzGain.connect(this.compressor);
-    buzzOsc.start();
-    buzzOsc2.start();
+    this.roomGain = ctx.createGain();
+    this.roomGain.gain.value = 0;
+    this.roomGain.connect(this.compressor);
 
-    // Deep atmospheric horror sub-drone
-    const d1 = ctx.createOscillator();
-    const d2 = ctx.createOscillator();
-    const d3 = ctx.createOscillator();
-    d1.type = 'sine'; d1.frequency.value = 36.7;
-    d2.type = 'triangle'; d2.frequency.value = 38.1;
-    d3.type = 'sawtooth'; d3.frequency.value = 73.4;
-    const dFilt = ctx.createBiquadFilter();
-    dFilt.type = 'lowpass';
-    dFilt.frequency.value = 105;
     this.droneGain = ctx.createGain();
     this.droneGain.gain.value = 0;
-    d1.connect(dFilt); d2.connect(dFilt); d3.connect(dFilt);
-    dFilt.connect(this.droneGain);
     this.droneGain.connect(this.compressor);
-    this.droneGain.connect(this.reverb);
-    d1.start(); d2.start(); d3.start();
 
-    // Hall light buzz
+    // Subtle 120Hz fluorescent ballast hum (only when hall light is actively held)
     const lOsc = ctx.createOscillator();
-    lOsc.type = 'sawtooth';
+    lOsc.type = 'sine';
     lOsc.frequency.value = 120;
+    const lOsc2 = ctx.createOscillator();
+    lOsc2.type = 'triangle';
+    lOsc2.frequency.value = 240;
     const lFilt = ctx.createBiquadFilter();
-    lFilt.type = 'bandpass';
-    lFilt.frequency.value = 360;
+    lFilt.type = 'lowpass';
+    lFilt.frequency.value = 340;
     this.lightBuzzGain = ctx.createGain();
     this.lightBuzzGain.gain.value = 0;
     lOsc.connect(lFilt);
+    lOsc2.connect(lFilt);
     lFilt.connect(this.lightBuzzGain);
     this.lightBuzzGain.connect(this.compressor);
     lOsc.start();
+    lOsc2.start();
+  }
+
+  _playSample(key, {
+    gain = 0.7,
+    rate = 1.0,
+    pan = 0,
+    reverbSend = 0.25,
+    delay = 0,
+    duration = null,
+    lowpass = null,
+    highpass = null,
+    bandpass = null,
+    distort = false,
+  } = {}) {
+    if (!this.initialized || !this.ctx) return false;
+    const buf = this.buffers[key];
+    if (!buf) return false;
+
+    const ctx = this.ctx;
+    const t = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.setValueAtTime(rate, t);
+
+    let head = src;
+
+    if (highpass) {
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = highpass;
+      head.connect(hp);
+      head = hp;
+    }
+    if (lowpass) {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = lowpass;
+      head.connect(lp);
+      head = lp;
+    }
+    if (bandpass) {
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = bandpass.freq;
+      bp.Q.value = bandpass.Q ?? 1.2;
+      head.connect(bp);
+      head = bp;
+    }
+    if (distort) {
+      const ws = ctx.createWaveShaper();
+      ws.curve = this.distortionCurve;
+      head.connect(ws);
+      head = ws;
+    }
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(gain, t);
+    if (duration && duration < buf.duration / rate) {
+      const fadeStart = t + Math.max(0.02, duration - 0.06);
+      g.gain.setValueAtTime(gain, fadeStart);
+      g.gain.exponentialRampToValueAtTime(0.001, t + duration);
+    }
+    head.connect(g);
+
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = Math.max(-0.96, Math.min(0.96, pan));
+    g.connect(panner);
+    panner.connect(this.compressor);
+
+    if (reverbSend > 0) {
+      const rg = ctx.createGain();
+      rg.gain.value = reverbSend;
+      panner.connect(rg);
+      rg.connect(this.reverb);
+    }
+
+    src.start(t);
+    if (duration) src.stop(t + duration + 0.02);
+    return true;
   }
 
   updateAmbience({ inGame, powerOut, distToOffice, hallLightOn, inCameras, tension, dt = 0.016 }) {
     if (!this.initialized || !this.ctx) return;
+    if (!this.loopsStarted) this._startSampleLoops();
     const t = this.ctx.currentTime;
 
     if (!inGame) {
-      this.fanGain.gain.setTargetAtTime(0, t, 0.1);
-      this.buzzGain.gain.setTargetAtTime(0, t, 0.1);
-      this.droneGain.gain.setTargetAtTime(0.08, t, 0.25);
+      this.fanGain.gain.setTargetAtTime(0, t, 0.12);
+      this.roomGain.gain.setTargetAtTime(0.18, t, 0.25);
+      this.droneGain.gain.setTargetAtTime(0.14, t, 0.25);
       this.lightBuzzGain.gain.setTargetAtTime(0, t, 0.05);
       return;
     }
 
     if (powerOut) {
       this.fanGain.gain.setTargetAtTime(0, t, 0.04);
-      this.buzzGain.gain.setTargetAtTime(0, t, 0.04);
+      this.roomGain.gain.setTargetAtTime(0.03, t, 0.1);
       this.lightBuzzGain.gain.setTargetAtTime(0, t, 0.04);
-      this.droneGain.gain.setTargetAtTime(0.03, t, 0.2);
+      this.droneGain.gain.setTargetAtTime(0.08, t, 0.2);
       return;
     }
 
-    const fanAtten = Math.max(0.015, 1 - distToOffice / 13);
-    this.fanGain.gain.setTargetAtTime(0.15 * fanAtten, t, 0.12);
-    this.buzzGain.gain.setTargetAtTime(0.025 * (inCameras ? 1.5 : 1.0), t, 0.1);
-    this.droneGain.gain.setTargetAtTime(0.07 + tension * 0.16, t, 0.2);
-    this.lightBuzzGain.gain.setTargetAtTime(hallLightOn ? 0.07 : 0, t, 0.03);
+    const fanAtten = Math.max(0.02, 1 - distToOffice / 13);
+    this.fanGain.gain.setTargetAtTime(0.28 * fanAtten, t, 0.14);
+    this.roomGain.gain.setTargetAtTime(inCameras ? 0.26 : 0.18, t, 0.15);
+    this.droneGain.gain.setTargetAtTime(0.08 + tension * 0.28, t, 0.22);
+    this.lightBuzzGain.gain.setTargetAtTime(hallLightOn ? 0.055 : 0, t, 0.03);
 
-    // Dynamic Heartbeat when tension is elevated!
-    if (tension > 0.28) {
+    if (tension > 0.30) {
       const interval = Math.max(0.42, 1.05 - tension * 0.62);
       this.heartbeatTimer -= dt;
       if (this.heartbeatTimer <= 0) {
         this.heartbeatTimer = interval;
-        this._playHeartbeat(0.15 + tension * 0.42);
+        this._playHeartbeat(0.16 + tension * 0.42);
       }
     }
   }
@@ -216,22 +350,24 @@ export class AudioEngine {
   _playHeartbeat(vol) {
     if (!this.initialized) return;
     const ctx = this.ctx;
-    [0, 0.15].forEach((offset, idx) => {
+    [0, 0.16].forEach((offset, idx) => {
       const t = ctx.currentTime + offset;
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(idx === 0 ? 64 : 52, t);
-      osc.frequency.exponentialRampToValueAtTime(26, t + 0.11);
+      osc.frequency.setValueAtTime(idx === 0 ? 58 : 48, t);
+      osc.frequency.exponentialRampToValueAtTime(25, t + 0.12);
       g.gain.setValueAtTime(vol * (idx === 0 ? 1.0 : 0.72), t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-      osc.connect(g); g.connect(this.compressor);
-      osc.start(t); osc.stop(t + 0.15);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+      osc.connect(g);
+      g.connect(this.compressor);
+      osc.start(t);
+      osc.stop(t + 0.16);
     });
   }
 
   _spatialPan(sourcePos, playerPos, playerYaw) {
-    if (!sourcePos || !playerPos) return { pan: 0, gain: 0.7 };
+    if (!sourcePos || !playerPos) return { pan: 0, gain: 0.72 };
     const dx = sourcePos.x - playerPos.x;
     const dz = sourcePos.z - playerPos.z;
     const dist = Math.hypot(dx, dz);
@@ -244,150 +380,117 @@ export class AudioEngine {
 
   playDoorSlam(closed = true) {
     if (!this.initialized) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
-
-    // 1. Sub concrete impact
-    const sub = ctx.createOscillator();
-    const sg = ctx.createGain();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(closed ? 115 : 88, t);
-    sub.frequency.exponentialRampToValueAtTime(24, t + 0.28);
-    sg.gain.setValueAtTime(0.9, t);
-    sg.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
-    sub.connect(sg); sg.connect(this.compressor); sg.connect(this.reverb);
-    sub.start(t); sub.stop(t + 0.34);
-
-    // 2. Iron plate ring (inharmonic metallic clang)
-    [182, 297, 465].forEach((f, i) => {
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(f, t);
-      osc.frequency.exponentialRampToValueAtTime(f * 0.85, t + 0.25);
-      g.gain.setValueAtTime(0.22 / (i + 1), t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
-      osc.connect(g); g.connect(this.compressor); g.connect(this.reverb);
-      osc.start(t); osc.stop(t + 0.3);
+    const ok = this._playSample(closed ? 'doorClose' : 'doorOpen', {
+      gain: 0.92,
+      rate: closed ? 0.95 : 1.04,
+      reverbSend: 0.45,
+      lowpass: 3800,
     });
-
-    // 3. Pneumatic air burst
-    const n = ctx.createBufferSource();
-    n.buffer = this.noiseBuffer;
-    const f = ctx.createBiquadFilter();
-    f.type = 'bandpass';
-    f.frequency.setValueAtTime(closed ? 1400 : 950, t);
-    f.frequency.exponentialRampToValueAtTime(320, t + 0.24);
-    const ng = ctx.createGain();
-    ng.gain.setValueAtTime(0.45, t);
-    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
-    n.connect(f); f.connect(ng); ng.connect(this.compressor); ng.connect(this.reverb);
-    n.start(t); n.stop(t + 0.27);
+    this._playSample('hydraulic', {
+      gain: 0.36,
+      rate: closed ? 1.05 : 0.88,
+      reverbSend: 0.25,
+      duration: 0.48,
+    });
+    if (!ok) {
+      const ctx = this.ctx, t = ctx.currentTime;
+      const sub = ctx.createOscillator();
+      const sg = ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(95, t);
+      sub.frequency.exponentialRampToValueAtTime(24, t + 0.24);
+      sg.gain.setValueAtTime(0.75, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      sub.connect(sg); sg.connect(this.compressor);
+      sub.start(t); sub.stop(t + 0.3);
+    }
   }
 
   playButtonClick(error = false) {
     if (!this.initialized) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = error ? 'sawtooth' : 'triangle';
-    osc.frequency.setValueAtTime(error ? 135 : 880, t);
-    osc.frequency.exponentialRampToValueAtTime(error ? 75 : 260, t + 0.045);
-    g.gain.setValueAtTime(0.2, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
-    osc.connect(g); g.connect(this.compressor);
-    osc.start(t); osc.stop(t + 0.06);
+    if (error) {
+      this._playSample('btnError', { gain: 0.42, rate: 0.95, reverbSend: 0.1 });
+    } else {
+      this._playSample('btnClick', { gain: 0.55, rate: 0.96 + Math.random() * 0.08, reverbSend: 0.08 });
+    }
   }
 
   playFlashlightClick() {
     if (!this.initialized) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
-    // Crisp tactile mechanical switch click
-    const n = ctx.createBufferSource();
-    n.buffer = this.noiseBuffer;
-    const f = ctx.createBiquadFilter();
-    f.type = 'bandpass';
-    f.frequency.value = 2600;
-    f.Q.value = 3.0;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.55, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.025);
-    n.connect(f); f.connect(g); g.connect(this.compressor);
-    n.start(t); n.stop(t + 0.03);
+    this._playSample('switchOn', { gain: 0.65, rate: 1.05 + Math.random() * 0.08, reverbSend: 0.06 });
   }
 
   playTabletToggle(opening) {
     if (!this.initialized) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(opening ? 190 : 520, t);
-    osc.frequency.exponentialRampToValueAtTime(opening ? 580 : 170, t + 0.13);
-    g.gain.setValueAtTime(0.18, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
-    osc.connect(g); g.connect(this.compressor);
-    osc.start(t); osc.stop(t + 0.16);
-    this.playStaticBurst(0.12, 0.22);
+    this._playSample(opening ? 'switchOn' : 'switchOff', {
+      gain: 0.55,
+      rate: opening ? 0.92 : 0.85,
+      reverbSend: 0.12,
+    });
+    this.playStaticBurst(0.18, 0.28);
   }
 
-  playStaticBurst(duration = 0.16, volume = 0.26) {
+  playStaticBurst(duration = 0.18, volume = 0.26) {
     if (!this.initialized) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
-    const n = ctx.createBufferSource();
-    n.buffer = this.noiseBuffer;
-    const f = ctx.createBiquadFilter();
-    f.type = 'bandpass';
-    f.frequency.value = 1850;
-    f.Q.value = 0.7;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(volume, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + duration);
-    n.connect(f); f.connect(g); g.connect(this.compressor);
-    n.start(t); n.stop(t + duration + 0.02);
+    const ok = this._playSample('camStatic', {
+      gain: volume * 1.15,
+      rate: 0.95 + Math.random() * 0.12,
+      duration,
+      reverbSend: 0.05,
+      bandpass: { freq: 2100, Q: 0.65 },
+    });
+    if (!ok) {
+      const ctx = this.ctx, t = ctx.currentTime;
+      const n = ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(volume, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + duration);
+      n.connect(g); g.connect(this.compressor);
+      n.start(t); n.stop(t + duration + 0.02);
+    }
   }
 
   playNoseHonk() {
     if (!this.initialized) return;
+    // Soft rubber squeaker toy honk (filtered formant + breath puff)
     const ctx = this.ctx;
     const t = ctx.currentTime;
-    const osc = ctx.createOscillator();
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const bp = ctx.createBiquadFilter();
     const g = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(530, t);
-    osc.frequency.linearRampToValueAtTime(675, t + 0.055);
-    osc.frequency.exponentialRampToValueAtTime(420, t + 0.18);
-    g.gain.setValueAtTime(0.45, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
-    osc.connect(g); g.connect(this.compressor); g.connect(this.reverb);
-    osc.start(t); osc.stop(t + 0.24);
+    osc1.type = 'sawtooth';
+    osc2.type = 'triangle';
+    osc1.frequency.setValueAtTime(510, t);
+    osc1.frequency.linearRampToValueAtTime(620, t + 0.04);
+    osc1.frequency.exponentialRampToValueAtTime(430, t + 0.17);
+    osc2.frequency.setValueAtTime(1020, t);
+    osc2.frequency.exponentialRampToValueAtTime(860, t + 0.17);
+    bp.type = 'bandpass';
+    bp.frequency.value = 1150;
+    bp.Q.value = 2.4;
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.38, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.21);
+    osc1.connect(bp); osc2.connect(bp);
+    bp.connect(g); g.connect(this.compressor); g.connect(this.reverb);
+    osc1.start(t); osc2.start(t);
+    osc1.stop(t + 0.22); osc2.stop(t + 0.22);
   }
 
   playWindowSting() {
     if (!this.initialized) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
-    // Classic FNAF 1 terrifying brass/string dissonance sting with reverb tail
-    const freqs = [98.0, 103.8, 207.65, 293.66, 415.3];
-    freqs.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = idx < 2 ? 'sawtooth' : 'triangle';
-      osc.frequency.setValueAtTime(freq, t);
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.setValueAtTime(2400, t);
-      filter.frequency.exponentialRampToValueAtTime(240, t + 1.1);
-      g.gain.setValueAtTime(0.24, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 1.25);
-      osc.connect(filter); filter.connect(g);
-      g.connect(this.compressor);
-      g.connect(this.reverb);
-      osc.start(t); osc.stop(t + 1.3);
+    this._playSample('windowSting', {
+      gain: 0.92,
+      rate: 0.96,
+      reverbSend: 0.65,
+    });
+    this._playSample('spotAlert', {
+      gain: 0.45,
+      rate: 0.85,
+      reverbSend: 0.55,
+      duration: 1.4,
     });
   }
 
@@ -395,144 +498,98 @@ export class AudioEngine {
     if (!this.initialized) return;
     const { pan, gain } = this._spatialPan(sourcePos, playerPos, playerYaw);
     if (gain < 0.015) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
 
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = pan;
-    panner.connect(this.compressor);
-    panner.connect(this.reverb);
+    const stepKey = heavy
+      ? (Math.random() < 0.5 ? 'stepHeavy1' : 'stepHeavy2')
+      : (Math.random() < 0.5 ? 'stepMetal1' : 'stepHeavy1');
 
-    // 1. Sub floor thump
+    this._playSample(stepKey, {
+      gain: (heavy ? 0.82 : 0.58) * gain,
+      rate: (heavy ? 0.78 : 0.96) + Math.random() * 0.14,
+      pan,
+      reverbSend: 0.48,
+      lowpass: 2400,
+    });
+
+    if (heavy && Math.random() < 0.55) {
+      this._playSample(Math.random() < 0.5 ? 'servo1' : 'servo2', {
+        gain: 0.16 * gain,
+        rate: 0.9 + Math.random() * 0.25,
+        pan,
+        reverbSend: 0.3,
+        duration: 0.18,
+        bandpass: { freq: 1100, Q: 1.4 },
+      });
+    }
+
+    // Subtle physical floor sub-thud
+    const ctx = this.ctx, t = ctx.currentTime;
     const sub = ctx.createOscillator();
     const sg = ctx.createGain();
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = pan;
     sub.type = 'sine';
-    sub.frequency.setValueAtTime((heavy ? 68 : 96) + Math.random() * 14, t);
-    sub.frequency.exponentialRampToValueAtTime(24, t + 0.14);
-    sg.gain.setValueAtTime(0.65 * gain, t);
-    sg.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
-    sub.connect(sg); sg.connect(panner);
-    sub.start(t); sub.stop(t + 0.18);
-
-    // 2. Ceramic tile heel clack
-    const n = ctx.createBufferSource();
-    n.buffer = this.noiseBuffer;
-    const nf = ctx.createBiquadFilter();
-    nf.type = 'bandpass';
-    nf.frequency.value = 1450 + Math.random() * 350;
-    nf.Q.value = 1.6;
-    const ng = ctx.createGain();
-    ng.gain.setValueAtTime(0.32 * gain, t);
-    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
-    n.connect(nf); nf.connect(ng); ng.connect(panner);
-    n.start(t); n.stop(t + 0.065);
-
-    // 3. Servo piston clank
-    if (heavy) {
-      const srv = ctx.createOscillator();
-      const srvG = ctx.createGain();
-      srv.type = 'triangle';
-      srv.frequency.setValueAtTime(420 + Math.random() * 90, t);
-      srv.frequency.exponentialRampToValueAtTime(190, t + 0.07);
-      srvG.gain.setValueAtTime(0.09 * gain, t);
-      srvG.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
-      srv.connect(srvG); srvG.connect(panner);
-      srv.start(t); srv.stop(t + 0.09);
-    }
+    sub.frequency.setValueAtTime(heavy ? 62 : 84, t);
+    sub.frequency.exponentialRampToValueAtTime(24, t + 0.12);
+    sg.gain.setValueAtTime(0.45 * gain, t);
+    sg.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    sub.connect(sg); sg.connect(panner); panner.connect(this.compressor);
+    sub.start(t); sub.stop(t + 0.16);
   }
 
   playFreddyLaugh(sourcePos, playerPos, playerYaw) {
     if (!this.initialized) return;
     const { pan, gain } = this._spatialPan(sourcePos, playerPos, playerYaw);
-    const vol = Math.max(0.18, gain * 0.72);
-    const ctx = this.ctx;
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = pan;
-    panner.connect(this.compressor);
-    panner.connect(this.reverb);
-
-    // Deep creepy slowed vocal-formant laugh ("HO... HO... HO... HOO...")
-    const delays = [0, 0.26, 0.54, 0.85];
-    delays.forEach((d, idx) => {
-      const t = ctx.currentTime + d;
-      const osc = ctx.createOscillator();
-      osc.type = 'sawtooth';
-      const base = 92 - idx * 6;
-      osc.frequency.setValueAtTime(base, t);
-      osc.frequency.exponentialRampToValueAtTime(base * 0.76, t + 0.21);
-
-      const f1 = ctx.createBiquadFilter();
-      f1.type = 'bandpass'; f1.frequency.value = 340; f1.Q.value = 4.2;
-      const f2 = ctx.createBiquadFilter();
-      f2.type = 'bandpass'; f2.frequency.value = 760; f2.Q.value = 4.5;
-
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(vol, t + 0.035);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
-
-      osc.connect(f1); osc.connect(f2);
-      f1.connect(g); f2.connect(g);
-      g.connect(panner);
-      osc.start(t); osc.stop(t + 0.25);
+    const vol = Math.max(0.28, gain * 0.92);
+    this._playSample('freddyLaugh', {
+      gain: vol,
+      rate: 0.72 + Math.random() * 0.06,
+      pan,
+      reverbSend: 0.75,
+      lowpass: 2200,
     });
   }
 
   playKitchenClatter(sourcePos, playerPos, playerYaw) {
     if (!this.initialized) return;
     const { pan, gain } = this._spatialPan(sourcePos, playerPos, playerYaw);
-    const vol = Math.max(0.12, gain * 0.65);
-    const ctx = this.ctx;
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = pan;
-    panner.connect(this.compressor);
-    panner.connect(this.reverb);
-
-    for (let i = 0; i < 4; i++) {
-      const t = ctx.currentTime + i * (0.07 + Math.random() * 0.11);
-      // Inharmonic pot clang partials
-      const base = 520 + Math.random() * 680;
-      [base, base * 1.43, base * 2.18].forEach((freq, j) => {
-        const osc = ctx.createOscillator();
-        const g = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, t);
-        g.gain.setValueAtTime((vol * 0.35) / (j + 1), t);
-        g.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
-        osc.connect(g); g.connect(panner);
-        osc.start(t); osc.stop(t + 0.34);
+    const vol = Math.max(0.22, gain * 0.85);
+    for (let i = 0; i < 3; i++) {
+      const key = i % 2 === 0 ? 'kitchen1' : 'kitchen2';
+      this._playSample(key, {
+        gain: vol * (0.85 - i * 0.15),
+        rate: 0.85 + Math.random() * 0.38,
+        pan,
+        delay: i * (0.09 + Math.random() * 0.12),
+        reverbSend: 0.65,
       });
     }
   }
 
   playFoxyKnock() {
     if (!this.initialized) return;
-    const ctx = this.ctx;
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = -0.7;
-    panner.connect(this.compressor);
-    panner.connect(this.reverb);
-    [0, 0.17, 0.34, 0.52].forEach((d) => {
-      const t = ctx.currentTime + d;
+    [0, 0.18, 0.36, 0.56].forEach((delay, idx) => {
+      const key = idx % 2 === 0 ? 'foxyKnock1' : 'foxyKnock2';
+      this._playSample(key, {
+        gain: 0.92,
+        rate: 0.72 + idx * 0.04,
+        pan: -0.72,
+        delay,
+        reverbSend: 0.55,
+        lowpass: 2200,
+      });
+      const ctx = this.ctx, t = ctx.currentTime + delay;
       const sub = ctx.createOscillator();
       const sg = ctx.createGain();
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = -0.72;
       sub.type = 'sine';
-      sub.frequency.setValueAtTime(118, t);
-      sub.frequency.exponentialRampToValueAtTime(28, t + 0.16);
-      sg.gain.setValueAtTime(0.95, t);
-      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
-      sub.connect(sg); sg.connect(panner);
-      sub.start(t); sub.stop(t + 0.2);
-
-      const clang = ctx.createOscillator();
-      const cg = ctx.createGain();
-      clang.type = 'square';
-      clang.frequency.setValueAtTime(240, t);
-      clang.frequency.exponentialRampToValueAtTime(120, t + 0.12);
-      cg.gain.setValueAtTime(0.22, t);
-      cg.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-      clang.connect(cg); cg.connect(panner);
-      clang.start(t); clang.stop(t + 0.15);
+      sub.frequency.setValueAtTime(105, t);
+      sub.frequency.exponentialRampToValueAtTime(28, t + 0.14);
+      sg.gain.setValueAtTime(0.7, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
+      sub.connect(sg); sg.connect(panner); panner.connect(this.compressor);
+      sub.start(t); sub.stop(t + 0.18);
     });
   }
 
@@ -540,306 +597,182 @@ export class AudioEngine {
     if (!this.initialized) return;
     const { pan, gain } = this._spatialPan(sourcePos, playerPos, playerYaw);
     if (gain < 0.03) return;
-    const ctx = this.ctx;
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = pan;
-    panner.connect(this.compressor);
-    panner.connect(this.reverb);
-    const notes = [293.66, 329.63, 293.66, 261.63, 293.66];
-    notes.forEach((f, i) => {
-      const t = ctx.currentTime + i * 0.34;
-      const osc = ctx.createOscillator();
-      const filt = ctx.createBiquadFilter();
-      filt.type = 'bandpass'; filt.frequency.value = 640; filt.Q.value = 3.5;
-      const g = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.value = f * 0.5;
-      g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(0.22 * gain, t + 0.04);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.31);
-      osc.connect(filt); filt.connect(g); g.connect(panner);
-      osc.start(t); osc.stop(t + 0.33);
+    // Eerie echoed whisper/breathy motif from Pirate Cove
+    this._playSample('whisper', {
+      gain: Math.min(0.65, gain * 0.85),
+      rate: 0.88,
+      pan,
+      reverbSend: 0.72,
+      duration: 1.5,
     });
   }
 
   playSpotAlert() {
     if (!this.initialized) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const mod = ctx.createOscillator();
-    const modG = ctx.createGain();
-    const shaper = ctx.createWaveShaper();
-    shaper.curve = this.distortionCurve;
-    const g = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(210, t);
-    osc.frequency.exponentialRampToValueAtTime(640, t + 0.28);
-    mod.frequency.value = 38;
-    modG.gain.value = 140;
-    mod.connect(modG); modG.connect(osc.frequency);
-    g.gain.setValueAtTime(0.32, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.48);
-    osc.connect(shaper);
-    shaper.connect(g);
-    g.connect(this.compressor);
-    g.connect(this.reverb);
-    osc.start(t); mod.start(t);
-    osc.stop(t + 0.5); mod.stop(t + 0.5);
+    this._playSample('spotAlert', {
+      gain: 0.72,
+      rate: 1.08,
+      reverbSend: 0.52,
+      duration: 0.95,
+    });
   }
 
   playDistantCreak(pan = 0) {
     if (!this.initialized) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
-    const panner = ctx.createStereoPanner();
-    panner.pan.value = pan;
-    const osc = ctx.createOscillator();
-    const filt = ctx.createBiquadFilter();
-    filt.type = 'bandpass';
-    filt.frequency.setValueAtTime(260 + Math.random() * 140, t);
-    filt.Q.value = 5.0;
-    const g = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(88 + Math.random() * 35, t);
-    osc.frequency.linearRampToValueAtTime(62, t + 0.75);
-    g.gain.setValueAtTime(0.001, t);
-    g.gain.linearRampToValueAtTime(0.09, t + 0.12);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.85);
-    osc.connect(filt); filt.connect(g); g.connect(panner);
-    panner.connect(this.reverb);
-    osc.start(t); osc.stop(t + 0.9);
+    const key = Math.random() < 0.5 ? 'creak1' : 'creak2';
+    this._playSample(key, {
+      gain: 0.34,
+      rate: 0.85 + Math.random() * 0.25,
+      pan,
+      reverbSend: 0.72,
+    });
   }
 
   playPowerOut() {
     if (!this.initialized) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(240, t);
-    osc.frequency.exponentialRampToValueAtTime(28, t + 1.35);
-    g.gain.setValueAtTime(0.42, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 1.4);
-    osc.connect(g); g.connect(this.compressor); g.connect(this.reverb);
-    osc.start(t); osc.stop(t + 1.45);
+    this._playSample('powerDown', { gain: 0.85, rate: 0.95, reverbSend: 0.45 });
   }
 
   playGeneratorRestore() {
     if (!this.initialized) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(45, t);
-    osc.frequency.exponentialRampToValueAtTime(220, t + 0.85);
-    g.gain.setValueAtTime(0.32, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
-    osc.connect(g); g.connect(this.compressor); g.connect(this.reverb);
-    osc.start(t); osc.stop(t + 1.0);
+    this._playSample('leverPull', { gain: 0.75, rate: 0.92, reverbSend: 0.35 });
+    this._playSample('powerUp', { gain: 0.78, rate: 1.0, delay: 0.14, reverbSend: 0.4 });
   }
 
   playToreadorNote(freq, dur = 0.28) {
     if (!this.initialized || !freq) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = 'sine';
-    osc2.type = 'triangle';
-    osc.frequency.value = freq;
-    osc2.frequency.value = freq * 2.004;
-    g.gain.setValueAtTime(0.001, t);
-    g.gain.linearRampToValueAtTime(0.3, t + 0.012);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    osc.connect(g); osc2.connect(g);
-    g.connect(this.compressor); g.connect(this.reverb);
-    osc.start(t); osc2.start(t);
-    osc.stop(t + dur + 0.02); osc2.stop(t + dur + 0.02);
+    // Real piano sample pitch-shifted into an eerie dark music-box chime
+    const rate = Math.max(0.45, Math.min(2.8, (freq * 2) / 261.63));
+    this._playSample('pianoC4', {
+      gain: 0.44,
+      rate,
+      reverbSend: 0.65,
+      duration: Math.max(0.32, dur * 1.4),
+      highpass: 380,
+      lowpass: 4200,
+    });
   }
 
-  // STUDIO-GRADE MULTI-LAYERED FORMANT JUMPSCARE SHRIEK
+  // STUDIO MULTI-LAYERED FOLEY & MONSTER ROAR JUMPSCARE
   playJumpscare(golden = false, agentId = 'freddy') {
     if (!this.initialized) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
-    const dur = golden ? 1.5 : 1.45;
 
-    // 1. Massive Sub Impact
+    const pitchByChar = golden
+      ? 0.58
+      : agentId === 'foxy'
+      ? 1.18
+      : agentId === 'chica'
+      ? 1.08
+      : agentId === 'bonnie'
+      ? 0.96
+      : 0.88;
+
+    // 1. Massive cinematic horror impact
+    this._playSample('screamImpact', {
+      gain: 0.98,
+      rate: golden ? 0.72 : 1.0,
+      reverbSend: 0.45,
+      distort: true,
+    });
+
+    // 2. Monster screech + primal death scream layered with analog saturation
+    this._playSample('screamMonster', {
+      gain: 0.95,
+      rate: pitchByChar,
+      reverbSend: 0.4,
+      distort: true,
+    });
+    this._playSample(agentId === 'foxy' || agentId === 'chica' ? 'screamOgre' : 'screamGiant', {
+      gain: 0.85,
+      rate: pitchByChar * 1.06,
+      delay: 0.03,
+      reverbSend: 0.35,
+      distort: true,
+    });
+
+    // 3. Harsh mechanical servo screech & CRT static burst
+    this._playSample('servo1', {
+      gain: 0.62,
+      rate: 1.45,
+      reverbSend: 0.25,
+      distort: true,
+    });
+    this._playSample('camStatic', {
+      gain: 0.42,
+      rate: 1.1,
+      duration: 1.25,
+      reverbSend: 0.15,
+    });
+
+    // 4. Deep physical sub-bass chest punch
+    const ctx = this.ctx, t = ctx.currentTime;
     const sub = ctx.createOscillator();
     const subG = ctx.createGain();
     sub.type = 'sine';
-    sub.frequency.setValueAtTime(115, t);
-    sub.frequency.exponentialRampToValueAtTime(22, t + 0.85);
-    subG.gain.setValueAtTime(1.0, t);
-    subG.gain.exponentialRampToValueAtTime(0.001, t + 1.0);
+    sub.frequency.setValueAtTime(110, t);
+    sub.frequency.exponentialRampToValueAtTime(24, t + 0.8);
+    subG.gain.setValueAtTime(0.95, t);
+    subG.gain.exponentialRampToValueAtTime(0.001, t + 0.95);
     sub.connect(subG); subG.connect(this.compressor);
-    sub.start(t); sub.stop(t + 1.05);
-
-    // 2. Scream Bus routed through Formant Bank -> WaveShaper Distortion -> Compressor + Reverb
-    const screamMix = ctx.createGain();
-    const formant1 = ctx.createBiquadFilter();
-    formant1.type = 'bandpass'; formant1.frequency.value = golden ? 520 : 880; formant1.Q.value = 2.6;
-    const formant2 = ctx.createBiquadFilter();
-    formant2.type = 'bandpass'; formant2.frequency.value = golden ? 1050 : 1850; formant2.Q.value = 3.2;
-    const formant3 = ctx.createBiquadFilter();
-    formant3.type = 'bandpass'; formant3.frequency.value = 2900; formant3.Q.value = 2.8;
-
-    const shaper = ctx.createWaveShaper();
-    const curve = new Float32Array(512);
-    for (let i = 0; i < 512; i++) {
-      const x = (i * 2) / 512 - 1;
-      curve[i] = Math.tanh(x * 14);
-    }
-    shaper.curve = curve;
-
-    const outG = ctx.createGain();
-    outG.gain.setValueAtTime(0.72, t);
-    outG.gain.setValueAtTime(0.68, t + dur * 0.65);
-    outG.gain.exponentialRampToValueAtTime(0.001, t + dur);
-
-    screamMix.connect(formant1);
-    screamMix.connect(formant2);
-    screamMix.connect(formant3);
-    formant1.connect(shaper);
-    formant2.connect(shaper);
-    formant3.connect(shaper);
-    shaper.connect(outG);
-    outG.connect(this.compressor);
-    outG.connect(this.reverb);
-
-    // Multiple FM scream oscillators
-    const baseFreqs = golden
-      ? [165, 220, 311]
-      : agentId === 'foxy'
-      ? [440, 620, 890]
-      : agentId === 'chica'
-      ? [390, 560, 790]
-      : [310, 465, 690];
-
-    baseFreqs.forEach((f, idx) => {
-      const car = ctx.createOscillator();
-      const mod = ctx.createOscillator();
-      const modG = ctx.createGain();
-      car.type = 'sawtooth';
-      car.frequency.setValueAtTime(f, t);
-      car.frequency.linearRampToValueAtTime(f * 1.28, t + 0.16);
-      car.frequency.linearRampToValueAtTime(f * 0.84, t + dur);
-
-      mod.type = idx % 2 === 0 ? 'square' : 'sawtooth';
-      mod.frequency.setValueAtTime(42 + idx * 19, t);
-      modG.gain.setValueAtTime(220 + idx * 90, t);
-
-      mod.connect(modG);
-      modG.connect(car.frequency);
-      car.connect(screamMix);
-      car.start(t); mod.start(t);
-      car.stop(t + dur + 0.02); mod.stop(t + dur + 0.02);
-    });
-
-    // 3. Harsh Roaring Noise Burst
-    const n = ctx.createBufferSource();
-    n.buffer = this.noiseBuffer;
-    const nf = ctx.createBiquadFilter();
-    nf.type = 'bandpass';
-    nf.frequency.value = 1750;
-    nf.Q.value = 0.6;
-    const ng = ctx.createGain();
-    ng.gain.setValueAtTime(0.75, t);
-    ng.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    n.connect(nf); nf.connect(ng); ng.connect(this.compressor);
-    n.start(t); n.stop(t + dur + 0.02);
-
-    // Foxy steel hook slash sound
-    if (agentId === 'foxy') {
-      const slash = ctx.createOscillator();
-      const slG = ctx.createGain();
-      slash.type = 'triangle';
-      slash.frequency.setValueAtTime(2800, t + 0.08);
-      slash.frequency.exponentialRampToValueAtTime(920, t + 0.28);
-      slG.gain.setValueAtTime(0.45, t + 0.08);
-      slG.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
-      slash.connect(slG); slG.connect(this.compressor);
-      slash.start(t + 0.08); slash.stop(t + 0.34);
-    }
+    sub.start(t); sub.stop(t + 1.0);
   }
 
   playPhoneRing() {
     if (!this.initialized) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
-    const osc1 = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc1.frequency.value = 440;
-    osc2.frequency.value = 480;
-    g.gain.setValueAtTime(0.16, t);
-    g.gain.setValueAtTime(0.0, t + 0.42);
-    g.gain.setValueAtTime(0.16, t + 0.58);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 1.0);
-    osc1.connect(g); osc2.connect(g); g.connect(this.compressor);
-    osc1.start(t); osc2.start(t);
-    osc1.stop(t + 1.05); osc2.stop(t + 1.05);
+    this._playSample('phoneRing', {
+      gain: 0.55,
+      rate: 1.0,
+      reverbSend: 0.28,
+      duration: 2.1,
+      bandpass: { freq: 1450, Q: 0.8 },
+    });
   }
 
-  // Synthesized retro telephone voice syllables while Phone Guy speaks
-  playPhoneSpeechBurst(durationSec = 2.0) {
+  // Muffled realistic telephone speech murmur (no 8-bit beeps!)
+  playPhoneSpeechBurst(durationSec = 2.6) {
     if (!this.initialized) return;
-    const ctx = this.ctx;
-    const steps = Math.floor(durationSec / 0.14);
-    for (let i = 0; i < steps; i++) {
-      if (Math.random() < 0.25) continue; // speech pause
-      const t = ctx.currentTime + i * 0.14;
-      const osc = ctx.createOscillator();
-      osc.type = 'sawtooth';
-      osc.frequency.value = 115 + Math.random() * 55;
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = 700 + Math.random() * 900;
-      bp.Q.value = 2.5;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(0.075, t + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
-      osc.connect(bp); bp.connect(g); g.connect(this.compressor);
-      osc.start(t); osc.stop(t + 0.12);
+    // Play muffled radio/whispered voice texture through narrow telephone bandpass (400-2400 Hz)
+    const ok = this._playSample('whisper', {
+      gain: 0.36,
+      rate: 1.15 + Math.random() * 0.25,
+      duration: Math.min(2.4, durationSec),
+      reverbSend: 0.12,
+      bandpass: { freq: 1150, Q: 1.6 },
+    });
+    if (!ok) {
+      this._playSample('camStatic', { gain: 0.08, duration: 0.6, bandpass: { freq: 1100, Q: 1.5 } });
     }
   }
 
   play6AMChimes() {
     if (!this.initialized) return;
-    const ctx = this.ctx;
+    // Grandfather clock Westminster chimes using real acoustic piano/bell partials!
     const notes = [659.25, 523.25, 587.33, 392.0, 392.0, 587.33, 659.25, 523.25];
     notes.forEach((f, i) => {
-      const t = ctx.currentTime + i * 0.42;
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.value = f;
-      g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(0.35, t + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
-      osc.connect(g); g.connect(this.compressor); g.connect(this.reverb);
-      osc.start(t); osc.stop(t + 0.64);
+      const rate = f / 261.63;
+      this._playSample('pianoC4', {
+        gain: 0.62,
+        rate,
+        delay: i * 0.46,
+        reverbSend: 0.72,
+        duration: 1.1,
+      });
+      // Deep grandfather clock bass strike on first and final chime
+      if (i === 0 || i === notes.length - 1) {
+        this._playSample('pianoC4', {
+          gain: 0.45,
+          rate: rate * 0.5,
+          delay: i * 0.46,
+          reverbSend: 0.75,
+          duration: 1.6,
+        });
+      }
     });
   }
 
   playTapePickup() {
     if (!this.initialized) return;
-    const ctx = this.ctx;
-    [523.25, 659.25, 783.99].forEach((f, i) => {
-      const t = ctx.currentTime + i * 0.09;
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.value = f;
-      g.gain.setValueAtTime(0.22, t);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
-      osc.connect(g); g.connect(this.compressor); g.connect(this.reverb);
-      osc.start(t); osc.stop(t + 0.28);
-    });
+    this._playSample('tapeClick', { gain: 0.72, rate: 1.08, reverbSend: 0.2 });
+    this._playSample('servo2', { gain: 0.28, rate: 1.3, delay: 0.08, duration: 0.25, reverbSend: 0.15 });
   }
 }
