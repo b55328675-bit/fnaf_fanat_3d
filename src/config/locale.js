@@ -84,7 +84,7 @@ export const TEXTS = {
         <li><b>Управление:</b> <code>WASD</code> — движение, <code>Shift</code> — бег, <code>Ctrl</code> или <code>C</code> — присед (скрытность!), <code>F</code> — фонарик, <code>E</code> — взаимодействие, <code>TAB</code> — монитор камер.</li>
         <li><b>Быстрые кнопки в офисе:</b> <code>Q</code> / <code>R</code> (или клик по красной кнопке) — левая/правая дверь, <code>Z</code> / <code>X</code> (или клик по белой кнопке) — свет в коридорах.</li>
         <li><b>Поведение врагов:</b> Бонни (левый коридор), Чика (правый коридор и кухня), Фредди (держится тени, замирает под камерой), Фокси (спринт из Пиратской бухты — следите за CAM 1C!).</li>
-        <li><b>Совет для вылазок:</b> Если аниматроник заметит вас в коридоре, посветите фонариком прямо ему в лицо — это ошеломит его на мгновение, чтобы вы успели убежать!</li>
+        <li><b>Совет для вылазок:</b> Если аниматроник заметит вас в коридоре, посветите фонариком прямо ему в лицо — это ошеломит его на мгновение, чтобы вы успели убежать! А если заряд падает к нулю, в <b>Закулисье (CAM 5)</b> есть <b>резервный генератор (+18% энергии раз за ночь)</b>.</li>
       </ul>
     `,
   },
@@ -172,7 +172,7 @@ export const TEXTS = {
         <li><b>Controls:</b> <code>WASD</code> Move, <code>Shift</code> Sprint, <code>Ctrl/C</code> Crouch (stealth!), <code>F</code> Flashlight, <code>E</code> Interact, <code>TAB</code> Camera Monitor.</li>
         <li><b>Office Shortcuts:</b> <code>Q</code> / <code>R</code> (or click red buttons) toggle Left/Right Doors, <code>Z</code> / <code>X</code> toggle Hall Lights.</li>
         <li><b>Animatronic AI:</b> Bonnie (West Hall), Chica (East Hall & Kitchen), Freddy (shadows, stalled by camera gaze), Foxy (sprints from Pirate Cove — check CAM 1C!).</li>
-        <li><b>Stealth & Counterplay:</b> Crouch behind tables to reduce detection, or flash your light directly into Bonnie/Chica's eyes to briefly stagger them!</li>
+        <li><b>Stealth & Counterplay:</b> Crouch behind tables to reduce detection, flash your light directly into Bonnie/Chica's eyes to briefly stagger them, or brave <b>Backstage (CAM 5)</b> to flip the <b>Auxiliary Breaker (+18% Power once per night)</b>!</li>
       </ul>
     `,
   },
