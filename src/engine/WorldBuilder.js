@@ -10,6 +10,7 @@ import { createAnimatronicRig } from '../entities/AnimatronicModels.js';
 
 export function buildWorld(scene, textures) {
   const interactables = [];
+  const wallMeshes = [];
   const animatedProps = {
     fanBlades: null,
     fanHead: null,
@@ -102,6 +103,7 @@ export function buildWorld(scene, textures) {
     wall.castShadow = true;
     wall.receiveShadow = true;
     scene.add(wall);
+    wallMeshes.push(wall);
   }
 
   // ================= SECURITY OFFICE DETAILS =================
@@ -727,5 +729,5 @@ export function buildWorld(scene, textures) {
     });
   }
 
-  return { interactables, animatedProps };
+  return { interactables, animatedProps, wallMeshes };
 }

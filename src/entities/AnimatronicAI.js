@@ -159,8 +159,12 @@ export class AnimatronicManager {
         a.rig.root.position.z - playerPos.z
       );
 
-      // 1. Capture check
+      // 1. Capture / Office Ambush check
       if (a.state !== 'IDLE' || a.hasLeftStage) {
+        if (playerInOffice && a.currentNode.startsWith('OFFICE_')) {
+          onJumpscare(a);
+          return;
+        }
         if (distToPlayer < 0.94 && Math.abs(a.rig.root.position.y - playerPos.y) < 1.2) {
           const blocked = this._isDoorBlocking(a, playerInOffice, doors);
           if (!blocked) {
@@ -205,32 +209,40 @@ export class AnimatronicManager {
         }
       }
 
-      // 4. Foxy
-      if (a.id === 'foxy') {
+      // 4. Foxy (unless actively in CHASE, which uses unified chase below!)
+      if (a.id === 'foxy' && a.state !== 'CHASE') {
         this._updateFoxy(a, dt, effectiveAI, {
           playerPos, playerYaw, playerInOffice, doors, activeCamId, camerasOpen,
           onJumpscare, onFoxyDoorHit, onCameraDisrupt,
         });
-        this._animateAgent(a, dt, playerPos, a.state === 'FOXY_CHARGE' || a.state === 'CHASE');
+        this._animateAgent(a, dt, playerPos, a.state === 'FOXY_CHARGE');
         continue;
       }
 
-      // 5. Chase
+      // 5. Chase (Unified for all animatronics including Foxy!)
       if (a.state === 'CHASE') {
         a.chaseMemoryTimer -= dt;
         const playerNode = findNearestNode(playerPos.x, playerPos.z);
         if (a.chaseMemoryTimer <= 0 || playerInOffice) {
-          a.state = 'WALK';
-          a.path = findPath(findNearestNode(a.rig.root.position.x, a.rig.root.position.z), a.doorSide === 'left' ? 'WEST_HALL_S' : 'EAST_HALL_S');
-        } else if (distToPlayer < 4.5 && this._hasLineOfSight(a.rig.root.position, playerPos, worldColliders)) {
-          this._moveTowardPoint(a, playerPos.x, 0, playerPos.z, dt, a.baseSpeed * 1.28, playerPos, playerYaw);
-        } else {
-          if (a.path.length === 0 || a.path[a.path.length - 1] !== playerNode) {
-            const cur = findNearestNode(a.rig.root.position.x, a.rig.root.position.z);
-            a.path = findPath(cur, playerNode);
-            if (a.path[0] === cur && a.path.length > 1) a.path.shift();
+          if (a.id === 'foxy') {
+            a.state = 'RETREAT';
+            a.path = findPath(findNearestNode(a.rig.root.position.x, a.rig.root.position.z), 'PIRATE_STAGE');
+          } else {
+            a.state = 'WALK';
+            a.path = findPath(findNearestNode(a.rig.root.position.x, a.rig.root.position.z), a.doorSide === 'left' ? 'WEST_HALL_S' : 'EAST_HALL_S');
           }
-          this._followPath(a, dt, a.baseSpeed * 1.22, playerPos, playerYaw);
+        } else {
+          const chaseSpeed = a.id === 'foxy' ? 4.35 : a.baseSpeed * 1.28;
+          if (distToPlayer < 4.5 && this._hasLineOfSight(a.rig.root.position, playerPos, worldColliders)) {
+            this._moveTowardPoint(a, playerPos.x, 0, playerPos.z, dt, chaseSpeed, playerPos, playerYaw);
+          } else {
+            if (a.path.length === 0 || a.path[a.path.length - 1] !== playerNode) {
+              const cur = findNearestNode(a.rig.root.position.x, a.rig.root.position.z);
+              a.path = findPath(cur, playerNode);
+              if (a.path[0] === cur && a.path.length > 1) a.path.shift();
+            }
+            this._followPath(a, dt, chaseSpeed * 0.94, playerPos, playerYaw);
+          }
         }
         this._animateAgent(a, dt, playerPos, true);
         continue;

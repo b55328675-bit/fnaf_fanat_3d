@@ -80,14 +80,12 @@ export class AudioEngine {
     this.reverbReturn.connect(this.compressor);
 
     // 3. WaveShaper Analog Saturation Curve
-    this.distortion = ctx.createWaveShaper();
     const curve = new Float32Array(1024);
     for (let i = 0; i < 1024; i++) {
       const x = (i * 2) / 1024 - 1;
       curve[i] = Math.tanh(x * 7.5);
     }
-    this.distortion.curve = curve;
-    this.distortion.oversample = '2x';
+    this.distortionCurve = curve;
 
     this._setupAmbientLoops();
     this.initialized = true;
@@ -571,6 +569,8 @@ export class AudioEngine {
     const osc = ctx.createOscillator();
     const mod = ctx.createOscillator();
     const modG = ctx.createGain();
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = this.distortionCurve;
     const g = ctx.createGain();
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(210, t);
@@ -580,12 +580,35 @@ export class AudioEngine {
     mod.connect(modG); modG.connect(osc.frequency);
     g.gain.setValueAtTime(0.32, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.48);
-    osc.connect(this.distortion);
-    this.distortion.connect(g);
+    osc.connect(shaper);
+    shaper.connect(g);
     g.connect(this.compressor);
     g.connect(this.reverb);
     osc.start(t); mod.start(t);
     osc.stop(t + 0.5); mod.stop(t + 0.5);
+  }
+
+  playDistantCreak(pan = 0) {
+    if (!this.initialized) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = pan;
+    const osc = ctx.createOscillator();
+    const filt = ctx.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.setValueAtTime(260 + Math.random() * 140, t);
+    filt.Q.value = 5.0;
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(88 + Math.random() * 35, t);
+    osc.frequency.linearRampToValueAtTime(62, t + 0.75);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.09, t + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.85);
+    osc.connect(filt); filt.connect(g); g.connect(panner);
+    panner.connect(this.reverb);
+    osc.start(t); osc.stop(t + 0.9);
   }
 
   playPowerOut() {
