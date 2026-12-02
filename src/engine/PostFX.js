@@ -98,8 +98,8 @@ export class PostFX {
 
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.bloomPass);
-    this.composer.addPass(this.horrorPass);
     this.composer.addPass(this.outputPass);
+    this.composer.addPass(this.horrorPass);
   }
 
   setCamera(cam) {

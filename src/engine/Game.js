@@ -65,9 +65,10 @@ export class Game {
 
     this.textures = createTextures();
     this.staticColliders = buildStaticColliders();
-    const { interactables, animatedProps } = buildWorld(this.scene, this.textures);
+    const { interactables, animatedProps, wallMeshes } = buildWorld(this.scene, this.textures);
     this.interactables = interactables;
     this.props = animatedProps;
+    this.wallMeshes = wallMeshes;
     this.raycaster = new THREE.Raycaster();
 
     this.aiManager = new AnimatronicManager(this.scene, this.textures, this.audio, this.staticColliders);
@@ -218,11 +219,14 @@ export class Game {
     this.doors = { left: false, right: false };
     this.hallLights = { left: false, right: false };
     this.flashlightOn = false;
+    this.flashlight.intensity = 0;
+    this.flashLensMat.color.setHex(0x1b1d22);
     this.camerasOpen = false;
     this.activeCamId = '1A';
     this.camStaticTimer = 0;
     this.hallucinationTimer = 0;
     this.currentTension = 0;
+    this.creakTimer = 14;
 
     this.goldenActive = false;
     this.goldenStareTimer = 0;
@@ -320,8 +324,11 @@ export class Game {
     this.state = 'MENU';
     this.camerasOpen = false;
     this.flashlightOn = false;
+    this.flashlight.intensity = 0;
+    this.flashLensMat.color.setHex(0x1b1d22);
     this.playerCam.fov = 72;
     this.playerCam.updateProjectionMatrix();
+    this.playerCam.rotation.order = 'YXZ';
     this.playerCam.rotation.z = 0;
     this.props.goldenFreddyRig.root.visible = false;
     this.props.officeLight.intensity = 2.0;
@@ -429,23 +436,35 @@ export class Game {
     this.camerasOpen = false;
     this.flashlightOn = false;
     this.flashlight.intensity = 0;
+    this.flashLensMat.color.setHex(0x1b1d22);
     this.state = 'JUMPSCARE';
     this.jumpscareAgent = agent;
     this.jumpscareGolden = golden;
     this.jumpscareTotal = 1.48;
     this.jumpscareTimer = this.jumpscareTotal;
 
+    // Lock horizontal jumpscare anchor at player eye-level so face ALWAYS fills viewport!
+    this.jumpscareCamPos = new THREE.Vector3(
+      this.playerPos.x,
+      this.playerPos.y + Math.max(1.38, this.eyeHeight),
+      this.playerPos.z
+    );
+    this.jumpscareCamFwd = new THREE.Vector3(-Math.sin(this.playerYaw), 0, -Math.cos(this.playerYaw)).normalize();
+    this.jumpscareCamRight = new THREE.Vector3(Math.cos(this.playerYaw), 0, -Math.sin(this.playerYaw)).normalize();
+
     const targetRig = golden ? this.props.goldenFreddyRig : agent?.rig;
     if (targetRig) {
       targetRig.root.visible = true;
+      targetRig.hips.position.y = 1.04;
+      targetRig.torso.rotation.set(0, 0, 0);
+      targetRig.head.rotation.set(0, 0, 0);
+      targetRig.leftLeg.hip.rotation.set(0, 0, 0);
+      targetRig.leftLeg.knee.rotation.set(0, 0, 0);
+      targetRig.rightLeg.hip.rotation.set(0, 0, 0);
+      targetRig.rightLeg.knee.rotation.set(0, 0, 0);
       targetRig.setScaryEyes(true);
       targetRig.setEyelids(1.0);
       if (targetRig.eyepatch) targetRig.eyepatch.rotation.x = -1.35;
-      if (golden) {
-        targetRig.hips.position.y = 0.98;
-        targetRig.torso.rotation.set(0, 0, 0);
-        targetRig.head.rotation.set(0, 0, 0);
-      }
       this.jumpscareOrigin.copy(targetRig.root.position);
     }
 
@@ -845,6 +864,13 @@ export class Game {
 
     const distOffice = Math.hypot(this.playerPos.x, this.playerPos.z - 10.2);
     this.currentTension = this.aiManager.getHighestTension(this.playerPos);
+    this.creakTimer = (this.creakTimer ?? 14) - dt;
+    if (this.creakTimer <= 0) {
+      this.creakTimer = 11 + Math.random() * 14;
+      if (this.currentTension > 0.15 || !playerInOffice) {
+        this.audio.playDistantCreak((Math.random() - 0.5) * 1.6);
+      }
+    }
     this.audio.updateAmbience({
       inGame: true,
       powerOut: false,
@@ -934,6 +960,13 @@ export class Game {
     const meshes = this.interactables.filter((i) => !i.group || i.group.visible).map((i) => i.mesh);
     const hits = this.raycaster.intersectObjects(meshes, false);
     if (hits.length > 0) {
+      const occluders = [...this.wallMeshes, this.props.leftDoorMesh, this.props.rightDoorMesh];
+      const wallHits = this.raycaster.intersectObjects(occluders, false);
+      if (wallHits.length > 0 && wallHits[0].distance < hits[0].distance - 0.04) {
+        this.lastHovered = null;
+        this.ui.setInteractPrompt(null);
+        return;
+      }
       const hitMesh = hits[0].object;
       const item = this.interactables.find((i) => i.mesh === hitMesh);
       this.lastHovered = item;
@@ -996,74 +1029,84 @@ export class Game {
     const targetRig = this.jumpscareGolden ? this.props.goldenFreddyRig : this.jumpscareAgent?.rig;
     const who = this.jumpscareGolden ? 'golden' : this.jumpscareAgent?.id;
 
-    // Phase 1 (0..0.18): Violent FOV punch-in (72 -> 48)
+    // Phase 1 (0..0.18): Violent FOV punch-in (72 -> 60) framing full screaming face, jaw & claws
     const fovEase = Math.min(1, progress / 0.18);
-    this.playerCam.fov = 72 - fovEase * 24;
+    this.playerCam.fov = 72 - fovEase * 12;
     this.playerCam.updateProjectionMatrix();
 
-    const camPos = this.playerCam.position.clone();
-    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.playerCam.quaternion);
-    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.playerCam.quaternion);
+    const camPos = this.jumpscareCamPos || this.playerCam.position.clone();
+    const forward = this.jumpscareCamFwd || new THREE.Vector3(-Math.sin(this.playerYaw), 0, -Math.cos(this.playerYaw)).normalize();
+    const right = this.jumpscareCamRight || new THREE.Vector3(Math.cos(this.playerYaw), 0, -Math.sin(this.playerYaw)).normalize();
+
+    const lungePos = new THREE.Vector3(camPos.x + forward.x * 0.72, camPos.y - 2.07, camPos.z + forward.z * 0.72);
 
     if (targetRig) {
-      // Phase 2 (0..0.28): Lunge from 1.25m right into 0.48m extreme close-up!
-      const lungeT = Math.min(1, progress / 0.26);
+      // Phase 2 (0..0.24): Lunge from 1.20m right into 0.72m full-face close-up!
+      const lungeT = Math.min(1, progress / 0.24);
       const easeOut = 1 - Math.pow(1 - lungeT, 3);
-      const dist = 1.25 - easeOut * 0.77 + Math.sin(this.clockTime * 48) * 0.04;
+      const dist = 1.20 - easeOut * 0.48 + Math.sin(this.clockTime * 48) * 0.025;
 
-      const lungePos = new THREE.Vector3(
+      // Eyes/snout sit at root.y + 2.07m -> aligns eyes & roaring jaw inside center frame!
+      lungePos.set(
         camPos.x + forward.x * dist,
-        camPos.y - 1.54 + Math.cos(this.clockTime * 38) * 0.04,
+        camPos.y - 2.07 + Math.cos(this.clockTime * 38) * 0.025,
         camPos.z + forward.z * dist
       );
       targetRig.root.position.copy(lungePos);
-      targetRig.root.lookAt(camPos.x, targetRig.root.position.y, camPos.z);
+      targetRig.root.lookAt(camPos.x, lungePos.y, camPos.z);
 
-      // Torso slams forward & arms shoot out to grab the screen edges!
-      targetRig.torso.rotation.x = 0.28 * easeOut;
-      targetRig.leftArm.shoulder.rotation.x = -1.55 * easeOut;
-      targetRig.leftArm.shoulder.rotation.z = -0.32;
-      targetRig.leftArm.elbow.rotation.x = -0.45;
-      targetRig.rightArm.shoulder.rotation.x = -1.55 * easeOut;
-      targetRig.rightArm.shoulder.rotation.z = 0.32;
-      targetRig.rightArm.elbow.rotation.x = -0.45;
+      // Slight forward lunge + claws shoot UP toward upper screen edges so hands frame the face!
+      targetRig.torso.rotation.x = 0.08 * easeOut;
+      targetRig.leftArm.shoulder.rotation.x = -2.02 * easeOut;
+      targetRig.leftArm.shoulder.rotation.z = -0.34;
+      targetRig.leftArm.elbow.rotation.x = -0.55;
+      targetRig.rightArm.shoulder.rotation.x = -2.02 * easeOut;
+      targetRig.rightArm.shoulder.rotation.z = 0.34;
+      targetRig.rightArm.elbow.rotation.x = -0.55;
 
       // Character-specific terrifying thrashing!
       if (who === 'golden') {
         targetRig.head.rotation.z = Math.sin(this.clockTime * 75) * 0.08;
-        targetRig.jaw.rotation.x = 0.65;
+        targetRig.head.rotation.x = -0.05;
+        targetRig.jaw.rotation.x = 0.68;
         if (Math.random() < 0.25) this.triggerHallucination(0.08);
       } else if (who === 'foxy') {
         // Foxy swings his lethal steel hook across the lens!
-        targetRig.rightArm.shoulder.rotation.x = -1.35 + Math.sin(progress * 18) * 0.7;
-        targetRig.rightArm.shoulder.rotation.z = -0.4 + Math.cos(progress * 18) * 0.6;
-        targetRig.head.rotation.z = Math.sin(this.clockTime * 62) * 0.38;
-        targetRig.jaw.rotation.x = 0.55 + Math.abs(Math.sin(this.clockTime * 48)) * 0.3;
+        targetRig.rightArm.shoulder.rotation.x = -1.9 + Math.sin(progress * 18) * 0.55;
+        targetRig.rightArm.shoulder.rotation.z = -0.35 + Math.cos(progress * 18) * 0.45;
+        targetRig.head.rotation.z = Math.sin(this.clockTime * 62) * 0.32;
+        targetRig.head.rotation.x = -0.05;
+        targetRig.jaw.rotation.x = 0.58 + Math.abs(Math.sin(this.clockTime * 48)) * 0.28;
       } else if (who === 'chica') {
         // Chica unhinges beak wide exposing inner endo teeth & snaps sideways
-        targetRig.head.rotation.z = (Math.random() > 0.5 ? 0.45 : -0.45) + Math.sin(this.clockTime * 55) * 0.22;
-        targetRig.jaw.rotation.x = 0.72 + Math.sin(this.clockTime * 42) * 0.18;
+        targetRig.head.rotation.z = (Math.random() > 0.5 ? 0.38 : -0.38) + Math.sin(this.clockTime * 55) * 0.18;
+        targetRig.head.rotation.x = -0.04;
+        targetRig.jaw.rotation.x = 0.72 + Math.sin(this.clockTime * 42) * 0.16;
       } else {
         // Freddy & Bonnie roaring thrash
-        targetRig.head.rotation.z = Math.sin(this.clockTime * 64) * 0.36;
-        targetRig.head.rotation.y = Math.cos(this.clockTime * 52) * 0.22;
-        targetRig.head.rotation.x = -0.18;
-        targetRig.jaw.rotation.x = 0.52 + Math.abs(Math.sin(this.clockTime * 46)) * 0.32;
+        targetRig.head.rotation.z = Math.sin(this.clockTime * 64) * 0.30;
+        targetRig.head.rotation.y = Math.cos(this.clockTime * 52) * 0.18;
+        targetRig.head.rotation.x = -0.06;
+        targetRig.jaw.rotation.x = 0.54 + Math.abs(Math.sin(this.clockTime * 46)) * 0.30;
       }
     }
 
-    // Harsh under-chin strobe + red horror rim light + Dutch tilt shake
-    this.jumpscareLight.position.copy(camPos).addScaledVector(forward, 0.22).add(new THREE.Vector3(0, -0.35, 0));
+    // Lock camera directly onto the screaming face + violent shake + harsh strobe rim light
+    this.playerCam.position.copy(camPos).addScaledVector(right, Math.sin(this.clockTime * 52) * 0.025);
+    this.playerCam.position.y += Math.sin(this.clockTime * 66) * 0.02;
+    this.playerCam.lookAt(lungePos.x, camPos.y + 0.01, lungePos.z);
+    this.playerCam.rotateZ(Math.sin(this.clockTime * 58) * 0.10);
+
+    this.jumpscareLight.position.copy(camPos).addScaledVector(forward, 0.24).add(new THREE.Vector3(0, -0.25, 0));
     this.jumpscareLight.intensity = Math.random() > 0.22 ? 6.5 : 0.4;
     this.jumpscareRim.position.copy(camPos).addScaledVector(right, 0.45).addScaledVector(forward, 0.3);
     this.jumpscareRim.intensity = Math.random() > 0.4 ? 5.0 : 0.2;
 
-    this.playerCam.rotation.z = Math.sin(this.clockTime * 58) * 0.13;
-
     if (this.jumpscareTimer <= 0) {
       this.playerCam.fov = 72;
       this.playerCam.updateProjectionMatrix();
-      this.playerCam.rotation.z = 0;
+      this.playerCam.rotation.order = 'YXZ';
+      this.playerCam.rotation.set(this.playerPitch, this.playerYaw, 0);
       this.jumpscareLight.intensity = 0;
       this.jumpscareRim.intensity = 0;
       this.state = 'GAMEOVER';
